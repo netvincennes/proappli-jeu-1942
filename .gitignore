@@ -1,0 +1,7 @@
+# Captures générées par les tests
+captures/test-*.png
+
+# Divers
+.DS_Store
+node_modules/
+*.log

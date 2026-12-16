@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#061420">
+<meta name="description" content="1942 · Ailes du Pacifique — shoot'em up vertical libre et jouable hors ligne, au clavier ou au doigt.">
+<title>1942 · Ailes du Pacifique</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b2236'/%3E%3Ccircle cx='32' cy='32' r='19' fill='%23e94b3c'/%3E%3Cpath d='M32 9l7 17 16 5v4l-16 2-3 12 6 5v3l-10-3-10 3v-3l6-5-3-12-16-2v-4l16-5z' fill='%23fff4d6'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --ink: #061420;
+    --ink-2: #0a2033;
+    --cream: #fff4d6;
+    --coral: #ff6b4a;
+    --gold: #ffc857;
+    --teal: #35c4c9;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #04101a;
+    color: var(--cream);
+    font-family: "Trebuchet MS", "DejaVu Sans", "Segoe UI", sans-serif;
+    overscroll-behavior: none;
+  }
+  body {
+    position: fixed;
+    inset: 0;
+    background:
+      radial-gradient(ellipse 70% 55% at 50% 38%, rgba(37, 132, 160, 0.34), transparent 68%),
+      radial-gradient(ellipse 50% 45% at 12% 92%, rgba(255, 107, 74, 0.16), transparent 70%),
+      radial-gradient(ellipse 45% 45% at 90% 8%, rgba(255, 200, 87, 0.10), transparent 70%),
+      repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.018) 0 2px, transparent 2px 16px),
+      #04101a;
+  }
+  #app {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  #shell {
+    position: relative;
+    flex: none;
+    background: #071a2b;
+    overflow: hidden;
+    border-radius: 18px;
+    box-shadow:
+      0 0 0 1px rgba(255, 244, 214, 0.14),
+      0 0 0 6px rgba(6, 20, 32, 0.72),
+      0 24px 70px rgba(0, 0, 0, 0.62),
+      0 0 90px rgba(53, 196, 201, 0.10);
+  }
+  #shell.fullscreen {
+    border-radius: 0;
+    box-shadow: none;
+  }
+  #shell::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 0 60px rgba(0, 0, 0, 0.28);
+  }
+  #game {
+    display: block;
+    width: 100%;
+    height: 100%;
+    outline: none;
+    touch-action: none;
+    image-rendering: auto;
+  }
+  #game.pointer { cursor: pointer; }
+  #game.playing { cursor: default; }
+  noscript {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    text-align: center;
+    background: #061420;
+    z-index: 10;
+  }
+  @media (max-width: 720px) {
+    #shell:not(.fullscreen) { border-radius: 0; }
+  }
+  #rotate {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 24px;
+    text-align: center;
+    background:
+      radial-gradient(ellipse at 50% 40%, rgba(37, 132, 160, 0.35), transparent 70%),
+      #04101a;
+    color: var(--cream);
+  }
+  #rotate .phone {
+    width: 46px;
+    height: 76px;
+    border: 3px solid var(--gold);
+    border-radius: 10px;
+    position: relative;
+    animation: tilt 2.4s ease-in-out infinite;
+  }
+  #rotate .phone::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 6px;
+    width: 14px;
+    height: 3px;
+    margin-left: -7px;
+    border-radius: 2px;
+    background: var(--gold);
+  }
+  #rotate strong { font-size: 20px; letter-spacing: 0.5px; }
+  #rotate span { font-size: 13px; opacity: 0.75; max-width: 280px; }
+  @keyframes tilt {
+    0%, 20% { transform: rotate(90deg); }
+    55%, 100% { transform: rotate(0deg); }
+  }
+  @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+    #rotate { display: flex; }
+  }
+</style>
+</head>
+<body>
+  <div id="app">
+    <div id="shell">
+      <canvas id="game" width="480" height="720" tabindex="0" role="img"
+        aria-label="1942 Ailes du Pacifique, shoot'em up vertical. Utilisez les flèches ou ZQSD pour piloter, Espace pour tirer."></canvas>
+    </div>
+  </div>
+  <div id="rotate" aria-hidden="true">
+    <div class="phone"></div>
+    <strong>Tournez votre téléphone</strong>
+    <span>1942 · Ailes du Pacifique se pilote en mode portrait, pour garder tout le champ de bataille sous les yeux.</span>
+  </div>
+  <noscript>Ce jeu nécessite JavaScript pour fonctionner.</noscript>
+  <script src="js/audio.js"></script>
+  <script src="js/sprites.js"></script>
+  <script src="js/background.js"></script>
+  <script src="js/stages.js"></script>
+  <script src="js/bossart.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>
