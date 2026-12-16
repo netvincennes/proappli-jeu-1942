@@ -141,6 +141,11 @@
   @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
     #rotate { display: flex; }
   }
+  /* SDK Private Browser (PBGames) : badge discret, sans masquer les contrôles tactiles */
+  .pbgu { left: 8px !important; top: 62px !important; right: auto !important; bottom: auto !important; z-index: 30 !important; pointer-events: none; }
+  .pbgu > * { pointer-events: auto; }
+  .pbgu-cta { display: none !important; }
+  .pbgu-panel { max-width: 260px; }
 </style>
 </head>
 <body>
@@ -156,6 +161,15 @@
     <span>1942 · Ailes du Pacifique se pilote en mode portrait, pour garder tout le champ de bataille sous les yeux.</span>
   </div>
   <noscript>Ce jeu nécessite JavaScript pour fonctionner.</noscript>
+  <script src="https://proappli.com/_play/sdk/pbgames.js?v=1.8.0"></script>
+  <script>
+    window.__pb1942UI = (window.PBGames && PBGames.ui)
+      ? PBGames.ui({ game: '1942', best: 5 })
+      : { submit: function(){}, refresh: function(){} };
+    window.__pb1942Submit = function(score, extra){
+      try { if (window.__pb1942UI && window.__pb1942UI.submit) window.__pb1942UI.submit(score, extra || {}); } catch(e) {}
+    };
+  </script>
   <script src="js/audio.js"></script>
   <script src="js/sprites.js"></script>
   <script src="js/background.js"></script>

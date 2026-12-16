@@ -35,9 +35,10 @@
   /* ------------------------------------------------------------------ */
   /* Avion du joueur : chasseur embarqué bimoteur à double poutre (original) */
   /* ------------------------------------------------------------------ */
-  function paintPlayer(c) {
-    const out = '#14242e', cream = '#fff4d6', shade = '#d5c9a8', white = '#ffffff';
-    const blue = '#2f7fb5', blueD = '#1c4f78', red = '#e8483c', yel = '#ffc857';
+  function paintPlayer(c, pal) {
+    const p = pal || {};
+    const out = p.out || '#14242e', cream = p.cream || '#fff4d6', shade = p.shade || '#d5c9a8', white = '#ffffff';
+    const blue = p.blue || '#2f7fb5', blueD = p.blueD || '#1c4f78', red = p.red || '#e8483c', yel = p.yel || '#ffc857';
     const can = '#7be3ff', canD = '#12475f', canM = '#2e9cc4', fire = '#ffb24d';
 
     // Ailes
@@ -329,6 +330,11 @@
   P.buildSprites = function buildSprites() {
     const defs = {
       player: [25, 24, paintPlayer],
+      // J2 : même appareil, livrée bleu glacé / vert / or pour le distinguer immédiatement
+      player2: [25, 24, (c) => paintPlayer(c, {
+        out: '#0f2433', cream: '#dff3ff', shade: '#a6c8dd',
+        blue: '#1f9d7a', blueD: '#126350', red: '#ffb703', yel: '#ffe066',
+      })],
       scout: [17, 17, (c) => paintScout(c, {
         out: '#1b2a1b', d: '#3f5a30', mid: '#65843c', lite: '#9db25c', tip: '#ffb84d',
         red: '#e04a38', glass: '#31545c', can: '#b8eeff',

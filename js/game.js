@@ -76,6 +76,7 @@
   let view = { sx: 1, sy: 1, cssW: 640, cssH: 960 };
   let touchMode = false;
   try { touchMode = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); } catch (e) { touchMode = false; }
+  let twoPlayers = false; // choix 1 joueur / 2 joueurs sur l'écran-titre (clavier)
 
   let state = 'title'; // title | howto | playing | paused | gameover | victory
   let stateT = 0;
@@ -120,14 +121,17 @@
     ctx.imageSmoothingEnabled = false;
     ctx.lineJoin = 'round';
     if (game) {
-      const p = game.player;
-      p.x = clamp(p.x, 27, W - 27);
-      p.y = clamp(p.y, 74, H - 28);
+      for (const p of game.players) {
+        if (!p) continue;
+        p.x = clamp(p.x, 27, W - 27);
+        p.y = clamp(p.y, 74, H - 28);
+      }
       if (game.boss) game.boss.ty = getBossTy(game.boss.def);
     }
   }
 
   function startY() { return clamp(H - (touchMode ? 210 : 96), 300, H - 40); }
+  function startX(p) { return (game && game.twoPlayers) ? W / 2 + (p.id === 0 ? -48 : 48) : W / 2; }
   function getBossTy(def) { return clamp(H * 0.235, 150, 224); }
 
   /* ------------------------------------------------------------------ */
@@ -172,9 +176,15 @@
       if (P.DIFFICULTIES[d] && d !== menuDiff) { menuDiff = d; store.set('pac1942.diff', d); audio.ensure(); audio.ui(); }
       return true;
     }
+    if (id === 'toggle2p') {
+      if (!touchMode) { twoPlayers = !twoPlayers; audio.ensure(); audio.ui(); }
+      return true;
+    }
+    if (id === 'mode:1p') { if (twoPlayers) { twoPlayers = false; audio.ensure(); audio.ui(); } return true; }
+    if (id === 'mode:2p') { if (!twoPlayers && !touchMode) { twoPlayers = true; audio.ensure(); audio.ui(); } return true; }
     if (id === 'pause') { pauseGame(); return true; }
-    if (id === 'btnBomb') { doBomb(); return true; }
-    if (id === 'btnLoop') { doLoop(); return true; }
+    if (id === 'btnBomb') { doBomb(0); return true; }
+    if (id === 'btnLoop') { doLoop(0); return true; }
     if (id === 'resume') { resumeGame(); return true; }
     if (id === 'quit' || id === 'menu') { goTitle(); return true; }
     if (id === 'pauseMute') { toggleMute(); return true; }
@@ -221,9 +231,12 @@
       return;
     }
     if (state === 'playing') {
+      const is2P = !!(game && game.twoPlayers);
       if (code === 'KeyP' || code === 'Escape') pauseGame();
-      else if (code === 'KeyX' || code === 'KeyK') doLoop();
-      else if (code === 'KeyB') doBomb();
+      else if (code === 'KeyX') doLoop(0);
+      else if (code === 'KeyK') doLoop(is2P ? 1 : 0);
+      else if (code === 'KeyB') doBomb(0);
+      else if (code === 'KeyL' && is2P) doBomb(1);
       return;
     }
     if (state === 'paused') {
@@ -237,7 +250,7 @@
       else if (code === 'Escape' || code === 'Backspace') goTitle();
     }
   }
-  const HANDLED_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'KeyP', 'KeyB', 'KeyX', 'KeyK', 'KeyM', 'Escape', 'Enter', 'KeyR', 'KeyQ', 'KeyH', 'KeyJ']);
+  const HANDLED_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'KeyP', 'KeyB', 'KeyX', 'KeyK', 'KeyL', 'KeyM', 'Escape', 'Enter', 'KeyR', 'KeyQ', 'KeyH', 'KeyJ']);
   function onKeyDown(ev) {
     if (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA')) return;
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
@@ -299,37 +312,57 @@
     newGame();
     startStage(0);
   }
+  function submitScore(outcome) {
+    if (!game) return;
+    try {
+      if (typeof window.__pb1942Submit === 'function') {
+        window.__pb1942Submit(game.score, {
+          mode: game.twoPlayers ? '2p' : 'solo',
+          outcome: outcome,
+          difficulty: game.diffId,
+          mission: game.stageIndex + 1,
+          kills: game.stats.kills,
+        });
+      }
+    } catch (e) { /* publication optionnelle */ }
+  }
   function endGame() {
     if (state !== 'playing') return;
     persistHi();
+    submitScore('defeat');
     state = 'gameover'; stateT = 0; hotspots = []; keys.clear(); joyReset();
     pointer.x = -1; pointer.y = -1; pointer.inside = false;
     audio.setSong(null);
   }
   function winGame() {
     persistHi();
+    submitScore('victory');
     state = 'victory'; stateT = 0; hotspots = []; keys.clear(); joyReset();
     pointer.x = -1; pointer.y = -1; pointer.inside = false;
     victoryBg = { tile: game.bg.tile, cloud: game.bg.cloud, t: 0 };
     initConfetti();
     audio.setSong(null); audio.victory();
   }
+  function makePlayer(id, diff, x) {
+    return {
+      id, x, y: startY(), lives: diff.lives, bombs: diff.bombs, loops: diff.loops, power: 1, wings: 0,
+      wingX: [x, x], invuln: 3.0, fireT: 0.2, dead: false, deadT: 0, loopT: 0, bank: 0, hitR: 4.5, out: false,
+    };
+  }
   function newGame() {
     const diff = P.DIFFICULTIES[menuDiff];
-    const y0 = startY();
-    const p = {
-      x: W / 2, y: y0, lives: diff.lives, bombs: diff.bombs, loops: diff.loops, power: 1, wings: 0,
-      wingX: [W / 2, W / 2], invuln: 2.6, fireT: 0.2, dead: false, deadT: 0, loopT: 0, bank: 0, hitR: 4.5,
-    };
+    const use2P = twoPlayers && !touchMode;
+    const p1 = makePlayer(0, diff, use2P ? W / 2 - 48 : W / 2);
+    const p2 = use2P ? makePlayer(1, diff, W / 2 + 48) : null;
     game = {
-      diffId: menuDiff, diff, score: 0, hiAtStart: hiScore, newRecord: false,
+      diffId: menuDiff, diff, score: 0, hiAtStart: hiScore, newRecord: false, twoPlayers: use2P,
       stageIndex: 0, stage: null, phase: 'intro', phaseT: 0, stageT: 0,
-      events: [], eventIdx: 0, boss: null, bossWarn: 0, player: p,
+      events: [], eventIdx: 0, boss: null, bossWarn: 0, player: p1, player2: p2, players: [p1, p2],
       enemies: [], pBullets: [], eBullets: [], powerups: [], particles: [], texts: [], effects: [],
       shake: 0, flash: 0, flashColor: '#ffffff', kills: 0, killsNoDrop: 0, nextDropAt: diff.dropStart,
       stats: { kills: 0, deaths: 0, bombs: 0, loops: 0, time: 0 },
       stageDeaths: 0, pendingOver: 0, clearInfo: null,
-      bg: { tile: 0, cloud: 0, t: 0 }, extraNext: 30000, uiT: 0,
+      bg: { tile: 0, cloud: 0, t: 0 }, extraNext: use2P ? 40000 : 30000, uiT: 0,
     };
   }
   function startStage(i) {
@@ -340,10 +373,14 @@
     g.particles.length = 0; g.texts.length = 0; g.effects.length = 0;
     g.boss = null; g.bossWarn = 0; g.stageDeaths = 0; g.pendingOver = 0; g.clearInfo = null;
     g.shake = 0; g.flash = 0;
-    const p = g.player;
-    p.dead = false; p.deadT = 0; p.x = W / 2; p.y = startY();
-    p.invuln = Math.max(p.invuln, 3.0); p.loopT = 0; p.fireT = 0.25; p.bank = 0;
-    p.wingX[0] = p.x; p.wingX[1] = p.x;
+    for (const p of g.players) {
+      if (!p) continue;
+      // En 2 joueurs, un équipier éliminé revient avec une vie à la mission suivante.
+      if (p.out) { p.out = false; p.lives = 1; }
+      p.dead = false; p.deadT = 0; p.x = startX(p); p.y = startY();
+      p.invuln = Math.max(p.invuln, 3.0); p.loopT = 0; p.fireT = 0.25; p.bank = 0;
+      p.wingX[0] = p.x; p.wingX[1] = p.x;
+    }
     state = 'playing';
     audio.setSong(st.music);
   }
@@ -432,14 +469,25 @@
     if (g.score > hiScore) { hiScore = g.score; g.newRecord = true; }
     let guard = 0;
     while (g.score >= g.extraNext && guard++ < 8) {
-      g.extraNext += 50000;
-      g.player.lives = Math.min(9, g.player.lives + 1);
-      addText('VIE +1', g.player.x, g.player.y - 46, '#8fe388', 16, 1.2);
-      audio.extraLife();
-      if (g.pendingOver > 0) {
-        // Une vie supplémentaire in extremis sauve le joueur.
-        g.pendingOver = 0; g.player.dead = true; g.player.deadT = 1.1; g.player.lives = Math.max(1, g.player.lives);
-        audio.setSong(g.stage.music);
+      if (g.twoPlayers) {
+        g.extraNext += 70000;
+        let any = false;
+        for (const p of g.players) {
+          if (!p || p.out) continue;
+          p.lives = Math.min(9, p.lives + 1); any = true;
+          addText('VIE +1', p.x, p.y - 46, '#8fe388', 16, 1.2);
+        }
+        if (any) audio.extraLife();
+      } else {
+        g.extraNext += 50000;
+        g.player.lives = Math.min(9, g.player.lives + 1);
+        addText('VIE +1', g.player.x, g.player.y - 46, '#8fe388', 16, 1.2);
+        audio.extraLife();
+        if (g.pendingOver > 0) {
+          // Une vie supplémentaire in extremis sauve le joueur.
+          g.pendingOver = 0; g.player.dead = true; g.player.deadT = 1.1; g.player.lives = Math.max(1, g.player.lives);
+          audio.setSong(g.stage.music);
+        }
       }
     }
     return v;
@@ -449,8 +497,8 @@
     const px = clamp(x, 26, W - 26);
     g.powerups.push({ x: px, x0: px, y: Math.min(y, H - 100), vy: 64, t: 0, phase: Math.random() * TAU, type, dead: false });
   }
-  function collectPowerup(pu) {
-    const g = game, p = g.player, ty = pu.type;
+  function collectPowerup(p, pu) {
+    const ty = pu.type;
     let label = '', color = '#ffd166';
     audio.power();
     spawnSparks(pu.x, pu.y, (PU_STYLE[ty] || PU_STYLE.P).fill, 10, 130);
@@ -495,9 +543,13 @@
       spawnPowerup(e.x, e.y, randomBonus());
     }
   }
-  function hitPlayer() {
-    const g = game, p = g.player;
-    if (!p || p.dead || p.invuln > 0 || g.pendingOver > 0) return;
+  function playerByIndex(idx) {
+    const g = game; if (!g) return null;
+    return (idx === 1 ? g.players[1] : g.players[0]) || null;
+  }
+  function hitPlayer(p) {
+    const g = game; p = p || (g && g.player);
+    if (!g || !p || p.out || p.dead || p.invuln > 0 || g.pendingOver > 0) return;
     if (godMode) return;
     p.lives--; p.dead = true; p.deadT = 1.35; p.invuln = 0; p.loopT = 0;
     p.power = Math.max(1, p.power - 1); p.wings = Math.max(0, p.wings - 1); p.loops = Math.max(p.loops, 2);
@@ -505,31 +557,35 @@
     g.shake = Math.max(g.shake, 17); g.flash = Math.max(g.flash, 0.42); g.flashColor = '#ffe0d2';
     explode(p.x, p.y, 1.55, '#ffd166'); audio.playerHit();
     for (const b of g.eBullets) { if (Math.random() < 0.45) spawnSparks(b.x, b.y, '#fff4d6', 2, 70); b.dead = true; }
-    if (p.lives <= 0) { g.pendingOver = 1.9; audio.setSong(null); audio.gameOver(); }
+    if (p.lives <= 0) {
+      p.out = true; p.dead = true; p.deadT = 0;
+      if (g.twoPlayers) addText('JOUEUR ' + (p.id + 1) + ' ÉLIMINÉ', p.x, Math.max(110, p.y - 54), '#ffb4a0', 17, 1.5);
+      const remaining = g.players.some((q) => q && !q.out);
+      if (!remaining) { g.pendingOver = 1.9; audio.setSong(null); audio.gameOver(); }
+    }
   }
-  function respawnPlayer() {
-    const g = game, p = g.player;
-    p.dead = false; p.x = W / 2; p.y = startY(); p.invuln = 3.0; p.loopT = 0; p.bank = 0; p.fireT = 0.18;
+  function respawnPlayer(p) {
+    p.dead = false; p.x = startX(p); p.y = startY(); p.invuln = 3.0; p.loopT = 0; p.bank = 0; p.fireT = 0.18;
     p.wingX[0] = p.x; p.wingX[1] = p.x;
     addText('PRÊT !', p.x, p.y - 46, '#8fe388', 16, 0.9);
   }
-  function doLoop() {
+  function doLoop(idx) {
     if (state !== 'playing' || !game) return;
-    const g = game, p = g.player;
-    if (g.pendingOver > 0 || p.dead || p.invuln > 0 || p.loopT > 0 || p.loops <= 0) return;
+    const g = game, p = playerByIndex(idx || 0);
+    if (!p || p.out || g.pendingOver > 0 || p.dead || p.invuln > 0 || p.loopT > 0 || p.loops <= 0) return;
     if (g.phase === 'boss' && g.boss && g.boss.dying > 0) return;
     p.loops--; p.loopT = 0.65; p.invuln = Math.max(p.invuln, 1.6); g.stats.loops++;
     audio.loop();
     for (let i = 0; i < 14; i++) {
       const a = (i / 14) * TAU + Math.random() * 0.3;
-      addParticle({ kind: 'spark', x: p.x, y: p.y, vx: Math.cos(a) * 150, vy: Math.sin(a) * 150, life: 0.4, maxLife: 0.4, size: 2.6, color: '#9beaff', drag: 2.4, grav: 0 });
+      addParticle({ kind: 'spark', x: p.x, y: p.y, vx: Math.cos(a) * 150, vy: Math.sin(a) * 150, life: 0.4, maxLife: 0.4, size: 2.6, color: p.id === 1 ? '#9beaff' : '#ffe08a', drag: 2.4, grav: 0 });
     }
-    addText('BOUCLE !', p.x, p.y - 34, '#9beaff', 14, 0.75);
+    addText('BOUCLE !', p.x, p.y - 34, p.id === 1 ? '#9beaff' : '#ffe08a', 14, 0.75);
   }
-  function doBomb() {
+  function doBomb(idx) {
     if (state !== 'playing' || !game) return;
-    const g = game, p = g.player;
-    if (g.pendingOver > 0 || p.dead || p.bombs <= 0) return;
+    const g = game, p = playerByIndex(idx || 0);
+    if (!p || p.out || g.pendingOver > 0 || p.dead || p.bombs <= 0) return;
     if (g.phase === 'boss' && g.boss && g.boss.dying > 0) return;
     p.bombs--; g.stats.bombs++;
     p.invuln = Math.max(p.invuln, 1.3);
@@ -548,72 +604,88 @@
   /* ------------------------------------------------------------------ */
   /* Joueur                                                               */
   /* ------------------------------------------------------------------ */
-  function pAddShot(dx, vx, vy, dmg, yOff) {
-    const p = game.player;
-    game.pBullets.push({ x: p.x + dx, y: p.y + (yOff === undefined ? -22 : yOff), vx, vy, dmg, r: dmg >= 2 ? 5.4 : 4.2, dead: false });
+  function pAddShot(p, dx, vx, vy, dmg, yOff) {
+    game.pBullets.push({ x: p.x + dx, y: p.y + (yOff === undefined ? -22 : yOff), vx, vy, dmg, r: dmg >= 2 ? 5.4 : 4.2, owner: p.id, dead: false });
   }
-  function playerFire() {
-    const g = game, p = g.player, lvl = p.power;
+  function playerFire(p) {
+    const g = game, lvl = p.power;
     if (lvl <= 1) {
-      pAddShot(-5, 0, -690, 1); pAddShot(5, 0, -690, 1);
+      pAddShot(p, -5, 0, -690, 1); pAddShot(p, 5, 0, -690, 1);
     } else if (lvl === 2) {
-      pAddShot(-6, 0, -700, 1); pAddShot(6, 0, -700, 1);
-      pAddShot(-10, -90, -680, 1); pAddShot(10, 90, -680, 1);
+      pAddShot(p, -6, 0, -700, 1); pAddShot(p, 6, 0, -700, 1);
+      pAddShot(p, -10, -90, -680, 1); pAddShot(p, 10, 90, -680, 1);
     } else if (lvl === 3) {
-      pAddShot(-8, 0, -710, 1); pAddShot(0, 0, -720, 2); pAddShot(8, 0, -710, 1);
-      pAddShot(-12, -115, -680, 1); pAddShot(12, 115, -680, 1);
+      pAddShot(p, -8, 0, -710, 1); pAddShot(p, 0, 0, -720, 2); pAddShot(p, 8, 0, -710, 1);
+      pAddShot(p, -12, -115, -680, 1); pAddShot(p, 12, 115, -680, 1);
     } else if (lvl === 4) {
-      pAddShot(-10, 0, -710, 1); pAddShot(-4, 0, -720, 2); pAddShot(4, 0, -720, 2); pAddShot(10, 0, -710, 1);
-      pAddShot(-12, -110, -690, 1); pAddShot(12, 110, -690, 1);
-      pAddShot(-14, -215, -640, 1); pAddShot(14, 215, -640, 1);
+      pAddShot(p, -10, 0, -710, 1); pAddShot(p, -4, 0, -720, 2); pAddShot(p, 4, 0, -720, 2); pAddShot(p, 10, 0, -710, 1);
+      pAddShot(p, -12, -110, -690, 1); pAddShot(p, 12, 110, -690, 1);
+      pAddShot(p, -14, -215, -640, 1); pAddShot(p, 14, 215, -640, 1);
     } else {
-      pAddShot(-12, 0, -710, 1); pAddShot(-6, 0, -720, 2); pAddShot(0, 0, -730, 2); pAddShot(6, 0, -720, 2); pAddShot(12, 0, -710, 1);
-      pAddShot(-14, -120, -690, 1); pAddShot(14, 120, -690, 1);
-      pAddShot(-14, -235, -630, 1); pAddShot(14, 235, -630, 1);
+      pAddShot(p, -12, 0, -710, 1); pAddShot(p, -6, 0, -720, 2); pAddShot(p, 0, 0, -730, 2); pAddShot(p, 6, 0, -720, 2); pAddShot(p, 12, 0, -710, 1);
+      pAddShot(p, -14, -120, -690, 1); pAddShot(p, 14, 120, -690, 1);
+      pAddShot(p, -14, -235, -630, 1); pAddShot(p, 14, 235, -630, 1);
     }
     for (let w = 0; w < p.wings; w++) {
-      g.pBullets.push({ x: p.wingX[w], y: p.y - 6, vx: 0, vy: -700, dmg: 1, r: 4.0, wing: true, dead: false });
+      g.pBullets.push({ x: p.wingX[w], y: p.y - 6, vx: 0, vy: -700, dmg: 1, r: 4.0, wing: true, owner: p.id, dead: false });
     }
     audio.shoot();
   }
-  function updatePlayer(dt) {
-    const g = game, p = g.player;
+  function updatePlayer(dt, p) {
+    const g = game;
+    if (!p || p.out) return;
     if (g.pendingOver > 0) return;
     if (p.dead) {
-      p.deadT -= dt;
-      if (p.deadT <= 0 && p.lives > 0) respawnPlayer();
+      if (p.deadT > 0) {
+        p.deadT -= dt;
+        if (p.deadT <= 0 && p.lives > 0) respawnPlayer(p);
+      }
       return;
     }
     p.invuln = Math.max(0, p.invuln - dt);
     p.loopT = Math.max(0, p.loopT - dt);
-    let ix = 0, iy = 0;
-    if (joy.active) {
+    const k = keys;
+    let ix = 0, iy = 0, fireKey = false, slowKey = false;
+    const useJoy = p.id === 0 && joy.active;
+    if (useJoy) {
       ix = joy.dx; iy = joy.dy;
       const m = Math.hypot(ix, iy);
       if (m < 0.14) { ix = 0; iy = 0; }
       else if (m > 1) { ix /= m; iy /= m; }
+    } else if (g.twoPlayers) {
+      if (p.id === 0) {
+        ix = (k.has('ArrowRight') ? 1 : 0) - (k.has('ArrowLeft') ? 1 : 0);
+        iy = (k.has('ArrowDown') ? 1 : 0) - (k.has('ArrowUp') ? 1 : 0);
+        fireKey = k.has('Space'); slowKey = k.has('ShiftLeft');
+      } else {
+        ix = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') || k.has('KeyQ') ? 1 : 0);
+        iy = (k.has('KeyS') ? 1 : 0) - (k.has('KeyW') || k.has('KeyZ') ? 1 : 0);
+        fireKey = k.has('KeyJ'); slowKey = k.has('ShiftRight');
+      }
+      if (ix && iy) { ix *= Math.SQRT1_2; iy *= Math.SQRT1_2; }
     } else {
-      const k = keys;
       ix = (k.has('ArrowRight') || k.has('KeyD') ? 1 : 0) - (k.has('ArrowLeft') || k.has('KeyA') || k.has('KeyQ') ? 1 : 0);
       iy = (k.has('ArrowDown') || k.has('KeyS') ? 1 : 0) - (k.has('ArrowUp') || k.has('KeyW') || k.has('KeyZ') ? 1 : 0);
       if (ix && iy) { ix *= Math.SQRT1_2; iy *= Math.SQRT1_2; }
+      fireKey = k.has('Space') || k.has('KeyJ');
+      slowKey = k.has('ShiftLeft') || k.has('ShiftRight');
     }
     let speed = 306;
-    if (!joy.active && (keys.has('ShiftLeft') || keys.has('ShiftRight'))) speed = 168;
-    if (joy.active && p.loopT > 0) speed *= 0.72;
+    if (!useJoy && slowKey) speed = 168;
+    if (useJoy && p.loopT > 0) speed *= 0.72;
     p.x = clamp(p.x + ix * speed * dt, 27, W - 27);
     p.y = clamp(p.y + iy * speed * dt, 74, H - 28);
     p.bank += (clamp(ix, -1, 1) - p.bank) * Math.min(1, dt * 10);
     for (let w = 0; w < p.wings; w++) {
       const side = w === 0 ? -1 : 1;
-      const tx = clamp(p.x + side * (38 + 3 * Math.sin(g.bg.t * 2.6 + w * 2.1)), 17, W - 17);
+      const tx = clamp(p.x + side * (38 + 3 * Math.sin(g.bg.t * 2.6 + w * 2.1 + p.id * 1.7)), 17, W - 17);
       p.wingX[w] += (tx - p.wingX[w]) * Math.min(1, dt * 11);
     }
-    const autoFire = touchMode || joy.active;
-    const wantFire = autoFire ? true : (keys.has('Space') || keys.has('KeyJ'));
+    const autoFire = p.id === 0 && (useJoy || (touchMode && !g.twoPlayers));
+    const wantFire = autoFire || fireKey;
     p.fireT -= dt;
     if (wantFire && p.fireT <= 0) {
-      playerFire();
+      playerFire(p);
       p.fireT = Math.max(p.fireT + 0.105, 0.03);
     }
     if (p.fireT < -0.25) p.fireT = 0;
@@ -693,10 +765,23 @@
       }
     }
   }
+  function nearestAlivePlayer(x, y) {
+    const g = game; if (!g) return null;
+    let best = null, bd = Infinity;
+    for (const p of g.players) {
+      if (!p || p.out || p.dead) continue;
+      const d = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
+      if (d < bd) { bd = d; best = p; }
+    }
+    if (best) return best;
+    for (const p of g.players) { if (p && !p.out) return p; }
+    return null;
+  }
   function enemyShoot(e) {
-    const g = game, p = g.player;
+    const g = game;
     const x = e.x, y = e.y + e.r * 0.45;
-    const aim = (!p.dead) ? Math.atan2(p.y - y, p.x - x) : Math.PI / 2;
+    const target = nearestAlivePlayer(x, y);
+    const aim = target ? Math.atan2(target.y - y, target.x - x) : Math.PI / 2;
     if (e.firePattern === 'aimed3') {
       for (const off of [-0.2, 0, 0.2]) eShot(x, y, aim + off, e.bulletSpeed, { r: 4.2, pal: 0 });
     } else if (e.firePattern === 'fan5') {
@@ -742,8 +827,8 @@
     eFanAim(cx + offX, cy + 12, Math.PI / 2 + half, 0.36, n, spd, { r, pal });
   }
   function aimAtPlayer(x, y) {
-    const p = game.player;
-    if (!p || p.dead) return Math.PI / 2;
+    const p = nearestAlivePlayer(x, y);
+    if (!p) return Math.PI / 2;
     return Math.atan2(p.y - y, p.x - x);
   }
   function bossInterval(b) {
@@ -842,7 +927,7 @@
     const g = game, def = P.BOSSES[g.stage.boss];
     g.phase = 'boss'; g.phaseT = 0; g.bossWarn = 2.25;
     const ty = getBossTy(def);
-    const hp = Math.max(50, Math.round(def.hp * g.diff.bossHpMul));
+    const hp = Math.max(50, Math.round(def.hp * g.diff.bossHpMul * (g.twoPlayers ? 1.7 : 1)));
     g.boss = {
       kind: g.stage.boss, def, name: def.name, x: W / 2, y: -170, ty, r: def.r, hp, maxHp: hp, t: 0, enterT: 0, entering: true,
       phase: 0, atkT: 1.2, attackCount: 0, spiralT: 0.45, spiralAngle: Math.PI / 2, spiralSide: 0, flash: 0, dying: 0, dieT: 0, boomT: 0,
@@ -918,10 +1003,12 @@
     g.stats.kills++; g.kills++;
   }
   function beginStageClear() {
-    const g = game, p = g.player;
+    const g = game;
     const mk = (v) => Math.round(v * g.diff.scoreMul);
     const mission = 1500 + g.stageIndex * 500;
-    const bombs = p.bombs * 200, loops = p.loops * 100, noHit = g.stageDeaths === 0 ? 1500 : 0;
+    let nbombs = 0, nloops = 0;
+    for (const p of g.players) { if (!p) continue; nbombs += p.bombs; nloops += p.loops; }
+    const bombs = nbombs * 200, loops = nloops * 100, noHit = g.stageDeaths === 0 ? 1500 : 0;
     const total = mission + bombs + loops + noHit;
     const totalScaled = addScore(total);
     g.clearInfo = { mission: mk(mission), bombs: mk(bombs), loops: mk(loops), noHit: mk(noHit), total: totalScaled };
@@ -980,32 +1067,37 @@
         }
       }
     }
-    // Collision directe avion / ennemi
-    if (!p.dead) {
+    // Collision directe avion / ennemi (les deux joueurs)
+    for (const p of g.players) {
+      if (!p || p.out || p.dead) continue;
       for (const e of g.enemies) {
         if (e.dead || e.fleeing) continue;
         const dx = p.x - e.x, dy = p.y - e.y;
         const rr = e.r * 0.72 + p.hitR;
         if (dx * dx + dy * dy < rr * rr) {
-          if (p.invuln <= 0) { e.hp = 0; killEnemy(e); hitPlayer(); break; }
+          if (p.invuln <= 0) { e.hp = 0; killEnemy(e); hitPlayer(p); break; }
         }
       }
     }
-    // Balles ennemies -> joueur
-    if (!p.dead && p.invuln <= 0 && g.pendingOver <= 0) {
-      for (const b of g.eBullets) {
-        if (b.dead) continue;
-        const dx = p.x - b.x, dy = p.y - b.y;
-        const rr = b.r * 0.82 + p.hitR;
-        if (dx * dx + dy * dy < rr * rr) { b.dead = true; hitPlayer(); break; }
+    // Balles ennemies -> joueurs
+    if (g.pendingOver <= 0) {
+      for (const p of g.players) {
+        if (!p || p.out || p.dead || p.invuln > 0) continue;
+        for (const b of g.eBullets) {
+          if (b.dead) continue;
+          const dx = p.x - b.x, dy = p.y - b.y;
+          const rr = b.r * 0.82 + p.hitR;
+          if (dx * dx + dy * dy < rr * rr) { b.dead = true; hitPlayer(p); break; }
+        }
       }
     }
-    // Bonus -> joueur
-    if (!p.dead) {
+    // Bonus -> joueurs
+    for (const p of g.players) {
+      if (!p || p.out || p.dead) continue;
       for (const pu of g.powerups) {
         if (pu.dead) continue;
         const dx = p.x - pu.x, dy = p.y - pu.y;
-        if (dx * dx + dy * dy < 24 * 24) { pu.dead = true; collectPowerup(pu); }
+        if (dx * dx + dy * dy < 24 * 24) { pu.dead = true; collectPowerup(p, pu); }
       }
     }
   }
@@ -1015,6 +1107,10 @@
     g.pBullets = g.pBullets.filter((b) => !b.dead && b.y > -30 && b.y < H + 20 && b.x > -30 && b.x < W + 30);
     g.eBullets = g.eBullets.filter((b) => !b.dead && b.life > 0 && b.y > -36 && b.y < H + 36 && b.x > -36 && b.x < W + 36);
     g.powerups = g.powerups.filter((pu) => !pu.dead && pu.y < H + 40);
+  }
+  function updateAllPlayers(dt) {
+    const g = game; if (!g) return;
+    for (const p of g.players) if (p) updatePlayer(dt, p);
   }
   function updatePlaying(dt) {
     const g = game; if (!g) return;
@@ -1028,7 +1124,7 @@
     g.bg.t += dt;
 
     if (ph === 'intro') {
-      updatePlayer(dt);
+      updateAllPlayers(dt);
       g.phaseT += dt;
       if (g.phaseT >= 2.4) { g.phase = 'waves'; g.phaseT = 0; g.stageT = 0; }
       updateParticles(dt); updateTexts(dt); updateEffects(dt);
@@ -1039,12 +1135,12 @@
       while (g.eventIdx < g.events.length && g.events[g.eventIdx].t <= g.stageT) {
         spawnFromEvent(g.events[g.eventIdx]); g.eventIdx++;
       }
-      updatePlayer(dt); updateEnemies(dt); updatePlayerBullets(dt); updateEnemyBullets(dt); updatePowerups(dt);
+      updateAllPlayers(dt); updateEnemies(dt); updatePlayerBullets(dt); updateEnemyBullets(dt); updatePowerups(dt);
       resolveCollisions(); cleanupEntities();
       updateParticles(dt); updateTexts(dt); updateEffects(dt);
       if (g.stageT >= g.stage.bossAt && g.phase === 'waves') beginBossPhase();
     } else if (ph === 'boss') {
-      updatePlayer(dt); updateEnemies(dt); updatePlayerBullets(dt); updateEnemyBullets(dt); updatePowerups(dt); updateBoss(dt);
+      updateAllPlayers(dt); updateEnemies(dt); updatePlayerBullets(dt); updateEnemyBullets(dt); updatePowerups(dt); updateBoss(dt);
       if (g.phase === 'boss') { resolveCollisions(); cleanupEntities(); }
       updateParticles(dt); updateTexts(dt); updateEffects(dt);
     } else if (ph === 'clear') {
@@ -1276,11 +1372,11 @@
       }
     }
   }
-  function drawPlayerEntity(g) {
-    const p = g.player; if (p.dead) return;
+  function drawPlayerEntity(g, p) {
+    if (!p || p.out || p.dead) return;
     const t = g.bg.t;
     const alpha = clamp((p.invuln > 0 && p.loopT <= 0) ? (0.55 + 0.45 * Math.cos(p.invuln * 26)) : 1, 0.32, 1);
-    const spr = SPR.player;
+    const spr = p.id === 1 ? SPR.player2 : SPR.player;
     // Ailiers
     for (let w = 0; w < p.wings; w++) {
       const wx = p.wingX[w], wy = p.y + 12 + Math.sin(t * 4.2 + w * 2.4) * 2.2;
@@ -1299,23 +1395,32 @@
     if (p.loopT > 0) { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha *= 0.35; ctx.drawImage(spr.canvas, -spr.w / 2, -spr.h / 2, spr.w, spr.h); }
     ctx.restore();
     if (p.invuln <= 0 && state === 'playing') {
-      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = p.id === 1 ? '#9beaff' : 'rgba(255,255,255,0.9)';
       ctx.beginPath(); ctx.arc(p.x, p.y, 2.1, 0, TAU); ctx.fill(); ctx.restore();
     }
   }
   function drawPBullets(g) {
     const arr = g.pBullets; if (!arr.length) return;
+    const cols = [
+      { glow: 'rgba(255,170,60,0.34)', core: '#ffe9a8', heavy: '#fff6cf' },
+      { glow: 'rgba(70,215,255,0.34)', core: '#bff4ff', heavy: '#effdff' },
+    ];
     ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
-    for (const b of arr) {
-      const tx = b.x - b.vx * 0.024, ty = b.y - b.vy * 0.024, w = b.dmg >= 2 ? 3.6 : 2.4;
-      ctx.strokeStyle = 'rgba(255,170,60,0.34)'; ctx.lineWidth = w + 4;
-      ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(b.x, b.y); ctx.stroke();
-    }
-    ctx.lineCap = 'round';
-    for (const b of arr) {
-      const tx = b.x - b.vx * 0.024, ty = b.y - b.vy * 0.024, w = b.dmg >= 2 ? 3.6 : 2.4;
-      ctx.strokeStyle = b.dmg >= 2 ? '#fff6cf' : '#ffe9a8'; ctx.lineWidth = w;
-      ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(b.x, b.y); ctx.stroke();
+    for (let owner = 0; owner < 2; owner++) {
+      const c = cols[owner];
+      ctx.strokeStyle = c.glow;
+      for (const b of arr) {
+        if ((b.owner || 0) !== owner) continue;
+        const tx = b.x - b.vx * 0.024, ty = b.y - b.vy * 0.024, w = b.dmg >= 2 ? 3.6 : 2.4;
+        ctx.lineWidth = w + 4;
+        ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+      for (const b of arr) {
+        if ((b.owner || 0) !== owner) continue;
+        const tx = b.x - b.vx * 0.024, ty = b.y - b.vy * 0.024, w = b.dmg >= 2 ? 3.6 : 2.4;
+        ctx.strokeStyle = b.dmg >= 2 ? c.heavy : c.core; ctx.lineWidth = w;
+        ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -1425,26 +1530,50 @@
     ctx.lineWidth = 1.4; ctx.strokeStyle = 'rgba(255,244,214,0.35)'; ctx.stroke();
     ctx.fillStyle = '#fff4d6'; ctx.fillRect(pcx - 4.5, pcy - 5.5, 3, 11); ctx.fillRect(pcx + 1.5, pcy - 5.5, 3, 11);
     if (state === 'playing' && g.phase !== 'clear' && g.pendingOver <= 0) hotspots.push({ id: 'pause', x: W - 48, y: 2, w: 46, h: 44 });
-    // Deuxième ligne : vies, boucles, bombes, puissance, ailiers
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(SPR.player.canvas, 11, 36, 19, 18.2);
-    drawText('×' + p.lives, 33, 46, { size: 13, color: '#fff4d6', weight: '800' });
-    drawLoopGlyph(76, 46, 6.5, '#9beaff', 1);
-    drawText('×' + p.loops, 88, 46, { size: 13, color: '#fff4d6', weight: '800' });
-    drawBombGlyph(132, 46, 6, '#ffae6a', 1);
-    drawText('×' + p.bombs, 144, 46, { size: 13, color: '#fff4d6', weight: '800' });
-    drawText('TIR', 190, 46.5, { size: 9, color: '#8fb3c7', weight: '700', spacing: 0.8 });
-    for (let i = 0; i < 5; i++) {
-      const sx = 214 + i * 15, sy = 40, sw = 12, sh = 10;
-      fillRoundRect(sx, sy, sw, sh, 2.5, i < p.power ? (i >= 3 ? '#ff9f43' : '#ffd166') : 'rgba(255,255,255,0.09)');
-      if (i < p.power) { ctx.fillStyle = 'rgba(255,255,255,0.28)'; ctx.fillRect(sx + 2, sy + 2, sw - 4, 1.6); }
-    }
-    drawText('AILIERS', 298, 46.5, { size: 9, color: '#8fb3c7', weight: '700', spacing: 0.6 });
-    for (let i = 0; i < 2; i++) {
-      const ax = 350 + i * 15, ay = 46;
-      ctx.beginPath(); ctx.moveTo(ax, ay - 5.5); ctx.lineTo(ax + 5, ay + 4); ctx.lineTo(ax, ay + 2); ctx.lineTo(ax - 5, ay + 4); ctx.closePath();
-      ctx.fillStyle = i < p.wings ? '#8fe388' : 'rgba(255,255,255,0.10)'; ctx.fill();
-      ctx.lineWidth = 1; ctx.strokeStyle = i < p.wings ? 'rgba(225,255,215,0.8)' : 'rgba(255,255,255,0.2)'; ctx.stroke();
+    if (g.twoPlayers && g.players[1]) {
+      const drawMini = (pl, x0, col) => {
+        const out = !!pl.out;
+        const alpha = out ? 0.35 : 1;
+        ctx.save(); ctx.globalAlpha = alpha;
+        ctx.drawImage((pl.id === 1 ? SPR.player2 : SPR.player).canvas, x0, 36, 19, 18.2);
+        drawText((pl.id === 0 ? 'P1' : 'P2'), x0 + 22, 39, { size: 8.5, color: col, weight: '900', spacing: 0.4 });
+        drawText('×' + Math.max(0, pl.lives), x0 + 22, 51, { size: 11.5, color: '#fff4d6', weight: '800' });
+        drawLoopGlyph(x0 + 58, 46, 5.5, '#9beaff', 1);
+        drawText(String(pl.loops), x0 + 66, 51, { size: 11, color: '#fff4d6', weight: '800' });
+        drawBombGlyph(x0 + 90, 46, 5.2, '#ffae6a', 1);
+        drawText(String(pl.bombs), x0 + 98, 51, { size: 11, color: '#fff4d6', weight: '800' });
+        // puissance mini
+        for (let i = 0; i < 5; i++) {
+          const sx = x0 + 120 + i * 9, sy = 42, sw = 7, sh = 8;
+          fillRoundRect(sx, sy, sw, sh, 2, i < pl.power ? (i >= 3 ? '#ff9f43' : '#ffd166') : 'rgba(255,255,255,0.09)');
+        }
+        if (out) drawText('OUT', x0 + 76, 46.5, { size: 10, color: '#ffb4a0', weight: '900', spacing: 0.8 });
+        ctx.restore();
+      };
+      drawMini(g.players[0], 10, '#ffe08a');
+      drawMini(g.players[1], 250, '#9beaff');
+    } else {
+      // Deuxième ligne : vies, boucles, bombes, puissance, ailiers
+      ctx.drawImage(SPR.player.canvas, 11, 36, 19, 18.2);
+      drawText('×' + p.lives, 33, 46, { size: 13, color: '#fff4d6', weight: '800' });
+      drawLoopGlyph(76, 46, 6.5, '#9beaff', 1);
+      drawText('×' + p.loops, 88, 46, { size: 13, color: '#fff4d6', weight: '800' });
+      drawBombGlyph(132, 46, 6, '#ffae6a', 1);
+      drawText('×' + p.bombs, 144, 46, { size: 13, color: '#fff4d6', weight: '800' });
+      drawText('TIR', 190, 46.5, { size: 9, color: '#8fb3c7', weight: '700', spacing: 0.8 });
+      for (let i = 0; i < 5; i++) {
+        const sx = 214 + i * 15, sy = 40, sw = 12, sh = 10;
+        fillRoundRect(sx, sy, sw, sh, 2.5, i < p.power ? (i >= 3 ? '#ff9f43' : '#ffd166') : 'rgba(255,255,255,0.09)');
+        if (i < p.power) { ctx.fillStyle = 'rgba(255,255,255,0.28)'; ctx.fillRect(sx + 2, sy + 2, sw - 4, 1.6); }
+      }
+      drawText('AILIERS', 298, 46.5, { size: 9, color: '#8fb3c7', weight: '700', spacing: 0.6 });
+      for (let i = 0; i < 2; i++) {
+        const ax = 350 + i * 15, ay = 46;
+        ctx.beginPath(); ctx.moveTo(ax, ay - 5.5); ctx.lineTo(ax + 5, ay + 4); ctx.lineTo(ax, ay + 2); ctx.lineTo(ax - 5, ay + 4); ctx.closePath();
+        ctx.fillStyle = i < p.wings ? '#8fe388' : 'rgba(255,255,255,0.10)'; ctx.fill();
+        ctx.lineWidth = 1; ctx.strokeStyle = i < p.wings ? 'rgba(225,255,215,0.8)' : 'rgba(255,255,255,0.2)'; ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -1585,7 +1714,7 @@
     drawPowerups(g);
     drawEnemies(g);
     if (g.boss) P.drawBoss(ctx, g.boss, g.bg.t + g.uiT);
-    drawPlayerEntity(g);
+    for (const p of g.players) drawPlayerEntity(g, p);
     drawPBullets(g);
     drawEBullets(g);
     drawEffects(g);
@@ -1652,7 +1781,7 @@
     const diffLabelY = btn2Y + btn2H + Math.round(H * 0.036);
     const chipY = diffLabelY + 13, chipH = 34, chipW = 116, chipGap = 8;
     const chipX = Math.round((W - (3 * chipW + 2 * chipGap)) / 2);
-    const hintY = chipY + chipH + Math.round(H * 0.032);
+    const hintY = chipY + chipH + Math.round(H * 0.108);
     return { ribbonY, logoSize, logoY, subY, formY, hiscoreY, btn1Y, btnW, btnH, btn2Y, btn2W, btn2H, diffLabelY, chipY, chipH, chipW, chipGap, chipX, hintY };
   }
   function drawTitle() {
@@ -1694,11 +1823,30 @@
     // Boutons
     uiButton('start', W / 2 - L.btnW / 2, L.btn1Y, L.btnW, L.btnH, 'DÉCOLLER', 'primary', { size: 21, spacing: 2 });
     uiButton('howto', W / 2 - L.btn2W / 2, L.btn2Y, L.btn2W, L.btn2H, 'COMMANDES', 'secondary', { size: 13.5, spacing: 1.4 });
+    // Mode 1/2 joueurs (clavier) + difficulté
+    const modeBlock = !touchMode;
+    const modeLabelY = L.diffLabelY;
+    const modeBtnY = modeLabelY + 10;
+    const diffLabelY = modeBlock ? (modeBtnY + 40) : L.diffLabelY;
+    const chipY = diffLabelY + 13;
+    if (modeBlock) {
+      const mw = 132, mh = 30, mg = 10, mx = Math.round((W - (2 * mw + mg)) / 2);
+      drawText('MODE', W / 2, modeLabelY, { size: 9.5, color: '#b9d6e4', align: 'center', weight: '800', spacing: 2.2, stroke: 'rgba(4,14,24,0.72)', strokeW: 3 });
+      const modes = [{ id: false, label: '1 JOUEUR' }, { id: true, label: '2 JOUEURS' }];
+      for (let i = 0; i < modes.length; i++) {
+        const x = mx + i * (mw + mg), y = modeBtnY, sel = twoPlayers === modes[i].id;
+        const hov = pointer.type === 'mouse' && pointer.x >= x && pointer.x <= x + mw && pointer.y >= y && pointer.y <= y + mh;
+        fillRoundRect(x, y, mw, mh, 15, sel ? 'rgba(10,32,48,0.94)' : (hov ? 'rgba(12,38,56,0.8)' : 'rgba(6,20,32,0.56)'));
+        strokeRoundRect(x + 0.75, y + 0.75, mw - 1.5, mh - 1.5, 14.3, sel ? '#7be3ff' : (hov ? 'rgba(255,244,214,0.6)' : 'rgba(255,244,214,0.2)'), sel ? 2 : 1.2);
+        drawText(modes[i].label, x + mw / 2, y + mh / 2 + 0.5, { size: 11.5, color: sel ? '#7be3ff' : 'rgba(255,244,214,0.74)', align: 'center', weight: '800', spacing: 1 });
+        hotspots.push({ id: 'mode:' + (modes[i].id ? '2p' : '1p'), x, y, w: mw, h: mh });
+      }
+    }
     // Difficulté
-    drawText('DIFFICULTÉ', W / 2, L.diffLabelY, { size: 9.5, color: '#b9d6e4', align: 'center', weight: '800', spacing: 2.2, stroke: 'rgba(4,14,24,0.72)', strokeW: 3 });
+    drawText('DIFFICULTÉ', W / 2, diffLabelY, { size: 9.5, color: '#b9d6e4', align: 'center', weight: '800', spacing: 2.2, stroke: 'rgba(4,14,24,0.72)', strokeW: 3 });
     for (let i = 0; i < P.DIFF_ORDER.length; i++) {
       const id = P.DIFF_ORDER[i], d = P.DIFFICULTIES[id];
-      const x = L.chipX + i * (L.chipW + L.chipGap), y = L.chipY;
+      const x = L.chipX + i * (L.chipW + L.chipGap), y = chipY;
       const sel = id === menuDiff;
       const hov = pointer.type === 'mouse' && pointer.x >= x && pointer.x <= x + L.chipW && pointer.y >= y && pointer.y <= y + L.chipH;
       fillRoundRect(x, y, L.chipW, L.chipH, 17, sel ? 'rgba(10,32,48,0.94)' : (hov ? 'rgba(12,38,56,0.8)' : 'rgba(6,20,32,0.56)'));
@@ -1709,7 +1857,9 @@
     // Aide aux commandes
     const hints = touchMode
       ? ['Glissez le pouce pour piloter (tir automatique)', 'BOMBE et BOUCLE au pouce droit  ·  Pause en haut à droite']
-      : ['Flèches / ZQSD : piloter  ·  Espace : tirer', 'X : boucle  ·  B : bombe  ·  P : pause  ·  M : son'];
+      : (twoPlayers
+        ? ['J1 : Flèches + Espace (tir) · X boucle · B bombe', 'J2 : ZQSD/WASD + J (tir) · K boucle · L bombe · P pause']
+        : ['Flèches / ZQSD : piloter  ·  Espace : tirer', 'X : boucle  ·  B : bombe  ·  P : pause  ·  M : son']);
     fillRoundRect(W / 2 - 194, L.hintY, 388, 56, 13, 'rgba(5,18,30,0.52)');
     strokeRoundRect(W / 2 - 194, L.hintY, 388, 56, 13, 'rgba(255,255,255,0.1)', 1);
     drawText(hints[0], W / 2, L.hintY + 18, { size: 11.2, color: 'rgba(255,244,214,0.88)', align: 'center', weight: '700' });
